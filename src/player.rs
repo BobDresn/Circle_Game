@@ -1,5 +1,3 @@
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Component)]
@@ -11,7 +9,7 @@ pub fn draw_player(
 ){
     for transform in &player_query {
         gizmos.circle_2d(
-            Vec2::new(transform.translation.x, transform.translation.y),
+            transform.translation.truncate(),
             ENTITY_SIZE,
             Color::WHITE,
         );

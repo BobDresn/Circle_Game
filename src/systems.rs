@@ -1,13 +1,14 @@
-use bevy::prelude::*;
-use rand::{thread_rng, Rng};
-use iyes_perf_ui::prelude::*;
+use rand::RngExt;
 
 use crate::*;
 
 pub fn setup_window(
     mut commands: Commands,
-    query: Query<&Window, With<PrimaryWindow>>,) {
-    let window = query.single();
+    query: Query<&Window, With<PrimaryWindow>>,
+) {
+    let Ok(window) = query.single() else {
+        return;
+    };
     commands.insert_resource(WindowDimensions {
         width: window.width(),
         height: window.height(),
@@ -15,33 +16,21 @@ pub fn setup_window(
 }
 
 pub fn setup(
-    mut commands: Commands, 
+    mut commands: Commands,
     window: Res<WindowDimensions>,
 ) {
     let center = Vec2::new(window.width / 2., window.height / 2.);
 
     //Camera
     commands.spawn((
-        Camera2dBundle{
-            transform: Transform::from_xyz(center.x, center.y, 999.9),
-            ..default()
-        },
+        Camera2d,
+        Transform::from_xyz(center.x, center.y, 999.9),
     ));
 
     //Player
     commands.spawn((
-            Player,
-            Transform::from_translation(Vec3::new(center.x, center.y, 0.)),
-    ));
-
-    commands.spawn((
-        PerfUiRoot {
-            display_labels: false,
-            layout_horizontal: true,
-            ..default()
-        },
-        PerfUiEntryFPSWorst::default(),
-        PerfUiEntryFPS::default(),
+        Player,
+        Transform::from_translation(Vec3::new(center.x, center.y, 0.)),
     ));
 }
 
@@ -49,21 +38,21 @@ pub fn setup_enemy_pool(
     mut commands: Commands,
     window: Res<WindowDimensions>,
 ) {
-    let mut rng = thread_rng();
+    let mut rng = rand::rng();
 
     for _ in 0..100 {
         commands.spawn((
             Enemy,
-            Velocity { 
+            Velocity {
                 value: Vec3::new(
-                    rng.gen_range(0. .. window.width), 
-                    rng.gen_range(0. .. window.height), 
+                    rng.random_range(0. .. window.width),
+                    rng.random_range(0. .. window.height),
                     0.,
                 )
             },
             Transform::from_translation(Vec3::new(
-                rng.gen_range(-1000. ..=1000.), 
-                rng.gen_range(-1000. ..=1000.), 
+                rng.random_range(-1000. ..=1000.),
+                rng.random_range(-1000. ..=1000.),
                 0.,
             )),
         ));
@@ -72,25 +61,22 @@ pub fn setup_enemy_pool(
 
 pub fn enemy_spawn(
     mut commands: Commands,
-    enemy_query: Query<(Entity, &Enemy), Without<Alive>>,
+    enemy_query: Query<Entity, (With<Enemy>, Without<Alive>)>,
 ) {
-    //let player_center = player_query.single();
-    //let player = Vec2::new(player_center.translation.x, player_center.translation.y);
-    for (entity, _enemy) in &enemy_query {
+    if let Some(entity) = enemy_query.iter().next() {
         commands.entity(entity).insert(Alive);
-        break;
     }
 }
 
 pub fn enemy_spawn_timer(
     commands: Commands,
-    enemy_query: Query<(Entity, &Enemy), Without<Alive>>,
+    enemy_query: Query<Entity, (With<Enemy>, Without<Alive>)>,
     time: Res<Time>,
     mut timer: ResMut<EnemySpawnTimer>,
 ) {
     timer.0.tick(time.delta());
 
-    if timer.0.finished() {
+    if timer.0.just_finished() {
         enemy_spawn(commands, enemy_query);
     }
 }
@@ -101,7 +87,9 @@ pub fn player_movement(
     time: Res<Time>,
     window: Res<WindowDimensions>,
 ) {
-    let mut player = player_query.single_mut();
+    let Ok(mut player) = player_query.single_mut() else {
+        return;
+    };
     let mut direction = Vec3::ZERO;
 
     if input.pressed(KeyCode::KeyW) {
@@ -117,11 +105,7 @@ pub fn player_movement(
         direction.x += 1.;
     }
 
-    if direction != Vec3::ZERO {
-        direction = direction.normalize();
-    }
-
-    player.translation += direction * ENTITY_SPEED * time.delta_seconds();
+    player.translation += direction.normalize_or_zero() * ENTITY_SPEED * time.delta_secs();
 
     player.translation.x = player.translation.x.clamp(0., window.width);
     player.translation.y = player.translation.y.clamp(0., window.height);
@@ -133,8 +117,8 @@ pub fn enemy_movement(
     window: Res<WindowDimensions>,
 ) {
     for (mut transform, mut velocity) in &mut enemy_query {
-        velocity.value = velocity.value.normalize();
-        transform.translation += velocity.value * ENTITY_SPEED * time.delta_seconds();
+        velocity.value = velocity.value.normalize_or_zero();
+        transform.translation += velocity.value * ENTITY_SPEED * time.delta_secs();
 
         if transform.translation.x > window.width || transform.translation.x < 0. {
             velocity.value.x *= -1.;
@@ -147,22 +131,25 @@ pub fn enemy_movement(
     }
 }
 
-pub fn handle_space (
+/// Space starts / restarts the game; Space, Escape or P toggle pause.
+pub fn handle_input(
     commands: Commands,
-    enemy_query: Query<(Entity, &Enemy), Without<Alive>>,
-    alive_enemy_query: Query<(Entity, &Enemy), With<Alive>>,
+    enemy_query: Query<Entity, (With<Enemy>, Without<Alive>)>,
+    alive_enemy_query: Query<Entity, (With<Enemy>, With<Alive>)>,
     mut next_state: ResMut<NextState<GameState>>,
     timer: ResMut<EnemySpawnTimer>,
     input: Res<ButtonInput<KeyCode>>,
     state: Res<State<GameState>>,
 ) {
-    if input.just_pressed(KeyCode::Space) {
-        match state.get() {
-            GameState::Paused => next_state.set(GameState::Running),
-            GameState::Start => next_state.set(GameState::Running),
-            GameState::Running => next_state.set(GameState::Paused),
-            GameState::GameOver => reset(commands, enemy_query, alive_enemy_query, next_state, timer),
-        }
+    let space = input.just_pressed(KeyCode::Space);
+    let pause = input.any_just_pressed([KeyCode::Escape, KeyCode::KeyP]);
+
+    match state.get() {
+        GameState::Start if space => next_state.set(GameState::Running),
+        GameState::Running if space || pause => next_state.set(GameState::Paused),
+        GameState::Paused if space || pause => next_state.set(GameState::Running),
+        GameState::GameOver if space => reset(commands, enemy_query, alive_enemy_query, next_state, timer),
+        _ => {}
     }
 }
 
@@ -171,27 +158,27 @@ pub fn check_collisions(
     enemy_query: Query<&Transform, With<Alive>>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    let player_transform = &player_query.single();
-    let player_center = Vec2::new(player_transform.translation.x, player_transform.translation.y);
+    let Ok(player_transform) = player_query.single() else {
+        return;
+    };
+    let player_center = player_transform.translation.truncate();
 
     for transform in &enemy_query {
-        let enemy_position = Vec2::new(transform.translation.x, transform.translation.y);
-        if player_center.distance(enemy_position) < 50. {
-            if check_circle_collision(player_center, enemy_position) {
-                next_state.set(GameState::GameOver);
-            }
+        if check_circle_collision(player_center, transform.translation.truncate()) {
+            next_state.set(GameState::GameOver);
+            return;
         }
     }
 }
 
 pub fn reset(
     mut commands: Commands,
-    enemy_query: Query<(Entity, &Enemy), Without<Alive>>,
-    alive_enemy_query: Query<(Entity, &Enemy), With<Alive>>,
+    enemy_query: Query<Entity, (With<Enemy>, Without<Alive>)>,
+    alive_enemy_query: Query<Entity, (With<Enemy>, With<Alive>)>,
     mut next_state: ResMut<NextState<GameState>>,
     mut timer: ResMut<EnemySpawnTimer>,
 ) {
-    for (entity, _enemy) in &alive_enemy_query {
+    for entity in &alive_enemy_query {
         commands.entity(entity).remove::<Alive>();
     }
     timer.0.reset();
