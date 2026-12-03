@@ -8,7 +8,7 @@ pub const ARENA_HEIGHT: f32 = 720.;
 
 /// Seconds of invulnerability at the start of a game and after each respawn.
 pub const SPAWN_PROTECTION_SECS: f32 = 2.;
-/// Enemies never spawn closer than this to the player.
+/// Enemies never spawn closer than this to any player.
 pub const SAFE_SPAWN_DISTANCE: f32 = 250.;
 pub const MAX_ENEMIES: usize = 100;
 
@@ -37,18 +37,32 @@ impl Score {
     }
 }
 
-/// State of the game currently being played.
+/// Who is playing, chosen in the menus before a game starts.
+#[derive(Resource, Clone, Copy)]
+pub struct MatchSetup {
+    /// Players sharing this keyboard (1 or 2).
+    pub local_players: usize,
+}
+
+impl Default for MatchSetup {
+    fn default() -> Self {
+        Self { local_players: 1 }
+    }
+}
+
+impl MatchSetup {
+    pub fn is_single_player(&self) -> bool {
+        self.local_players == 1
+    }
+}
+
+/// State shared by everyone in the current game. Anything that belongs to
+/// one player lives on that player's entity instead (see `player.rs`).
 #[derive(Resource)]
 pub struct Session {
     pub mode: GameMode,
-    /// Score of the current life.
-    pub life: Score,
-    /// Best single life in this session (stage modes).
-    pub best_life: Option<f32>,
-    pub deaths: u32,
-    /// Seconds since the session started (drives the Hardcore ramp).
+    /// Seconds since the game started (drives the Hardcore ramp).
     pub elapsed: f32,
-    pub invulnerable_secs: f32,
     pub spawn_timer: Timer,
 }
 
@@ -56,11 +70,7 @@ impl Session {
     pub fn new(mode: GameMode) -> Self {
         Self {
             mode,
-            life: Score::default(),
-            best_life: None,
-            deaths: 0,
             elapsed: 0.,
-            invulnerable_secs: 0.,
             spawn_timer: Timer::from_seconds(HARDCORE_SPAWN_INTERVAL_SECS, TimerMode::Repeating),
         }
     }
@@ -73,16 +83,12 @@ impl Session {
             _ => self.mode.base_speed_multiplier(),
         }
     }
-
-    pub fn is_invulnerable(&self) -> bool {
-        self.invulnerable_secs > 0.
-    }
 }
 
-/// Best Hardcore time since the game was opened (not saved to disk).
+/// Best single-player Hardcore time since the game was opened (not saved to disk).
 #[derive(Resource, Default)]
 pub struct HardcoreBest(pub Option<f32>);
 
-/// Sent to (re)start a game in the given mode.
+/// Sent to (re)start a game in the given mode, using the current `MatchSetup`.
 #[derive(Message, Clone, Copy)]
 pub struct StartGame(pub GameMode);

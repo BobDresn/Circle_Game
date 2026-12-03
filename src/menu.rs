@@ -10,6 +10,8 @@ const PANEL_WIDTH: f32 = 440.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     SinglePlayer,
+    Multiplayer,
+    LocalMultiplayer,
     Quit,
     StartMode(GameMode),
     Back,
@@ -130,13 +132,33 @@ pub fn spawn_main_menu(mut commands: Commands) {
     spawn_text(&mut commands, panel, "Dodge the circles. Survive as long as you can.", 16., SUBTLE_TEXT);
     spawn_spacer(&mut commands, panel);
     spawn_button(&mut commands, panel, 0, MenuAction::SinglePlayer, "Single Player", Some("Play on your own"));
-    spawn_button(&mut commands, panel, 1, MenuAction::Quit, "Quit", None);
+    spawn_button(&mut commands, panel, 1, MenuAction::Multiplayer, "Multiplayer", Some("Play with a friend"));
+    spawn_button(&mut commands, panel, 2, MenuAction::Quit, "Quit", None);
     spawn_hint(&mut commands, panel, NAV_HINT);
 }
 
-pub fn spawn_mode_select(mut commands: Commands) {
+pub fn spawn_multiplayer_menu(mut commands: Commands) {
+    let panel = spawn_menu_panel(&mut commands, GameState::MultiplayerSelect, false);
+    spawn_text(&mut commands, panel, "Multiplayer", 40., Color::WHITE);
+    spawn_spacer(&mut commands, panel);
+    spawn_button(
+        &mut commands,
+        panel,
+        0,
+        MenuAction::LocalMultiplayer,
+        "Local: 2 Players",
+        Some("Same keyboard. Player 1: WASD, Player 2: arrow keys"),
+    );
+    spawn_text(&mut commands, panel, "Online (host / join): coming soon", 16., SUBTLE_TEXT);
+    spawn_button(&mut commands, panel, 1, MenuAction::Back, "Back", None);
+    spawn_hint(&mut commands, panel, NAV_HINT);
+}
+
+pub fn spawn_mode_select(mut commands: Commands, setup: Res<MatchSetup>) {
     let panel = spawn_menu_panel(&mut commands, GameState::ModeSelect, false);
     spawn_text(&mut commands, panel, "Choose a mode", 40., Color::WHITE);
+    let players = if setup.is_single_player() { "1 player" } else { "2 players, same keyboard" };
+    spawn_text(&mut commands, panel, players, 18., SUBTLE_TEXT);
     spawn_spacer(&mut commands, panel);
     let modes = [GameMode::Easy, GameMode::Normal, GameMode::Hard, GameMode::Hardcore];
     for (index, mode) in modes.into_iter().enumerate() {
@@ -150,56 +172,64 @@ pub fn spawn_mode_select(mut commands: Commands) {
         );
     }
     spawn_button(&mut commands, panel, modes.len(), MenuAction::Back, "Back", None);
-    spawn_hint(&mut commands, panel, "WASD to move, Esc or P to pause");
+    let hint = if setup.is_single_player() {
+        "WASD or arrow keys to move, Esc or P to pause"
+    } else {
+        "Player 1: WASD, Player 2: arrows. Esc or P to pause"
+    };
+    spawn_hint(&mut commands, panel, hint);
 }
 
-pub fn spawn_pause_menu(
-    mut commands: Commands,
-    session: Res<Session>,
-    hardcore_best: Res<HardcoreBest>,
-    enemies: Query<(), With<Enemy>>,
-) {
+pub fn spawn_pause_menu(mut commands: Commands, session: Res<Session>, setup: Res<MatchSetup>) {
     let panel = spawn_menu_panel(&mut commands, GameState::Paused, true);
     spawn_text(&mut commands, panel, "Paused", 44., Color::WHITE);
-    spawn_text(&mut commands, panel, session.mode.name(), 20., SUBTLE_TEXT);
+    let players = if setup.is_single_player() { "1 player" } else { "2 players" };
+    spawn_text(&mut commands, panel, format!("{}, {}", session.mode.name(), players), 20., SUBTLE_TEXT);
     spawn_spacer(&mut commands, panel);
-
-    let stats = if session.mode == GameMode::Hardcore {
-        format!(
-            "Time: {}\nEnemies: {}\nEnemy speed: {:.2}x\nBest: {}",
-            format_time(session.life.total()),
-            enemies.iter().count(),
-            session.enemy_speed_multiplier(),
-            format_best(hardcore_best.0),
-        )
-    } else {
-        format!(
-            "This life: {}\nBest life: {}\nDeaths: {}",
-            format_time(session.life.total()),
-            format_best(session.best_life),
-            session.deaths,
-        )
-    };
-    spawn_text(&mut commands, panel, stats, 18., Color::WHITE);
-    spawn_spacer(&mut commands, panel);
-
     spawn_button(&mut commands, panel, 0, MenuAction::Resume, "Resume", None);
     spawn_button(&mut commands, panel, 1, MenuAction::Restart, "Restart", None);
     spawn_button(&mut commands, panel, 2, MenuAction::MainMenu, "Main Menu", None);
     spawn_hint(&mut commands, panel, "Esc or P to resume");
 }
 
-pub fn spawn_game_over(mut commands: Commands, session: Res<Session>, hardcore_best: Res<HardcoreBest>) {
+pub fn spawn_game_over(
+    mut commands: Commands,
+    session: Res<Session>,
+    hardcore_best: Res<HardcoreBest>,
+    players: Query<(&PlayerName, &PlayerColor, &PlayerStats, Has<Eliminated>), With<Player>>,
+) {
     let panel = spawn_menu_panel(&mut commands, GameState::GameOver, false);
-    let score = session.life.total();
     spawn_text(&mut commands, panel, "Game Over", 48., Color::WHITE);
-    spawn_text(&mut commands, panel, format!("You survived {}", format_time(score)), 22., Color::WHITE);
-    let best_line = if hardcore_best.0 == Some(score) {
-        "New best this session!".to_string()
-    } else {
-        format!("Best this session: {}", format_best(hardcore_best.0))
-    };
-    spawn_text(&mut commands, panel, best_line, 18., SUBTLE_TEXT);
+
+    let ranked = ranked_players(players.iter(), session.mode);
+    if let [(_, _, stats, _)] = ranked.as_slice() {
+        let score = stats.life.total();
+        spawn_text(&mut commands, panel, format!("You survived {}", format_time(score)), 22., Color::WHITE);
+        let best_line = if hardcore_best.0 == Some(score) {
+            "New best this session!".to_string()
+        } else {
+            format!("Best this session: {}", format_best(hardcore_best.0))
+        };
+        spawn_text(&mut commands, panel, best_line, 18., SUBTLE_TEXT);
+    } else if let Some((winner, color, stats, _)) = ranked.first() {
+        spawn_text(
+            &mut commands,
+            panel,
+            format!("{} wins with {}", winner.0, format_time(stats.life.total())),
+            22.,
+            color.0,
+        );
+        for (place, (name, _, stats, _)) in ranked.iter().enumerate() {
+            spawn_text(
+                &mut commands,
+                panel,
+                format!("{}. {}  {}", place + 1, name.0, format_time(stats.life.total())),
+                18.,
+                SUBTLE_TEXT,
+            );
+        }
+    }
+
     spawn_spacer(&mut commands, panel);
     spawn_button(&mut commands, panel, 0, MenuAction::Restart, "Play Again", None);
     spawn_button(&mut commands, panel, 1, MenuAction::MainMenu, "Main Menu", None);
@@ -271,10 +301,20 @@ pub fn handle_menu_actions(
     mut start: MessageWriter<StartGame>,
     mut exit: MessageWriter<AppExit>,
     session: Res<Session>,
+    state: Res<State<GameState>>,
+    mut setup: ResMut<MatchSetup>,
 ) {
     for MenuActivated(action) in activated.read() {
         match *action {
-            MenuAction::SinglePlayer => next_state.set(GameState::ModeSelect),
+            MenuAction::SinglePlayer => {
+                setup.local_players = 1;
+                next_state.set(GameState::ModeSelect);
+            }
+            MenuAction::Multiplayer => next_state.set(GameState::MultiplayerSelect),
+            MenuAction::LocalMultiplayer => {
+                setup.local_players = 2;
+                next_state.set(GameState::ModeSelect);
+            }
             MenuAction::StartMode(mode) => {
                 start.write(StartGame(mode));
             }
@@ -282,7 +322,10 @@ pub fn handle_menu_actions(
                 start.write(StartGame(session.mode));
             }
             MenuAction::Resume => next_state.set(GameState::Running),
-            MenuAction::Back | MenuAction::MainMenu => next_state.set(GameState::MainMenu),
+            MenuAction::Back => {
+                next_state.set(previous_screen(*state.get(), &setup).unwrap_or(GameState::MainMenu));
+            }
+            MenuAction::MainMenu => next_state.set(GameState::MainMenu),
             MenuAction::Quit => {
                 exit.write(AppExit::Success);
             }

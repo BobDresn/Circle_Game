@@ -46,6 +46,7 @@ fn main() {
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Time::<Fixed>::from_hz(SIMULATION_HZ))
         .insert_resource(Session::new(GameMode::Normal))
+        .init_resource::<MatchSetup>()
         .init_resource::<HardcoreBest>()
         .init_resource::<MenuSelection>()
         .init_state::<GameState>()
@@ -55,7 +56,14 @@ fn main() {
         // Simulation, on a fixed tick so it behaves the same at any frame rate.
         .add_systems(
             FixedUpdate,
-            (store_previous_positions, player_movement, enemy_movement, tick_session, check_collisions)
+            (
+                store_previous_positions,
+                read_local_input,
+                player_movement,
+                enemy_movement,
+                tick_session,
+                check_collisions,
+            )
                 .chain()
                 .run_if(in_state(GameState::Running)),
         )
@@ -69,11 +77,13 @@ fn main() {
                 start_game,
                 highlight_selected_button,
                 update_hud,
+                update_scoreboard,
             )
                 .chain(),
         )
-        .add_systems(Update, (draw_arena_border, draw_player, draw_enemies))
+        .add_systems(Update, (draw_arena_border, draw_players, draw_enemies))
         .add_systems(OnEnter(GameState::MainMenu), (clear_session, spawn_main_menu, reset_menu_selection))
+        .add_systems(OnEnter(GameState::MultiplayerSelect), (spawn_multiplayer_menu, reset_menu_selection))
         .add_systems(OnEnter(GameState::ModeSelect), (spawn_mode_select, reset_menu_selection))
         .add_systems(OnEnter(GameState::Paused), (spawn_pause_menu, reset_menu_selection, pause_time))
         .add_systems(OnExit(GameState::Paused), unpause_time)

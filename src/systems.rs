@@ -39,6 +39,7 @@ pub fn start_game(
     mut commands: Commands,
     mut starts: MessageReader<StartGame>,
     session_entities: Query<Entity, With<InSession>>,
+    setup: Res<MatchSetup>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
     let Some(&StartGame(mode)) = starts.read().last() else {
@@ -49,17 +50,17 @@ pub fn start_game(
         commands.entity(entity).despawn();
     }
 
-    let center = arena_center();
-    commands.spawn((Player, InSession, Position(center), PreviousPosition(center)));
+    let spawn_points = player_spawn_points(setup.local_players);
+    for (index, spawn) in spawn_points.iter().enumerate() {
+        spawn_local_player(&mut commands, index, setup.local_players, *spawn);
+    }
     for _ in 0..mode.starting_enemies() {
-        spawn_enemy(&mut commands, center);
+        spawn_enemy(&mut commands, &spawn_points);
     }
     spawn_hud(&mut commands);
+    spawn_scoreboard(&mut commands, mode, setup.local_players);
 
-    // Brief protection so an enemy can't hit the player the moment the game starts.
-    let mut session = Session::new(mode);
-    session.invulnerable_secs = SPAWN_PROTECTION_SECS;
-    commands.insert_resource(session);
+    commands.insert_resource(Session::new(mode));
     next_state.set(GameState::Running);
 }
 
@@ -69,10 +70,21 @@ pub fn clear_session(mut commands: Commands, session_entities: Query<Entity, Wit
     }
 }
 
-/// Esc / P toggles the pause menu; Esc also backs out of the mode select screen.
+/// The screen that "Back" / Esc returns to from a menu screen, if any.
+pub fn previous_screen(state: GameState, setup: &MatchSetup) -> Option<GameState> {
+    match state {
+        GameState::MultiplayerSelect => Some(GameState::MainMenu),
+        GameState::ModeSelect if setup.is_single_player() => Some(GameState::MainMenu),
+        GameState::ModeSelect => Some(GameState::MultiplayerSelect),
+        _ => None,
+    }
+}
+
+/// Esc / P toggles the pause menu; Esc also backs out of menu screens.
 pub fn handle_pause_input(
     input: Res<ButtonInput<KeyCode>>,
     state: Res<State<GameState>>,
+    setup: Res<MatchSetup>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
     if !input.any_just_pressed([KeyCode::Escape, KeyCode::KeyP]) {
@@ -81,8 +93,11 @@ pub fn handle_pause_input(
     match state.get() {
         GameState::Running => next_state.set(GameState::Paused),
         GameState::Paused => next_state.set(GameState::Running),
-        GameState::ModeSelect => next_state.set(GameState::MainMenu),
-        _ => {}
+        other => {
+            if let Some(previous) = previous_screen(*other, &setup) {
+                next_state.set(previous);
+            }
+        }
     }
 }
 
@@ -105,31 +120,14 @@ pub fn store_previous_positions(mut query: Query<(&Position, &mut PreviousPositi
 }
 
 pub fn player_movement(
-    mut player_query: Query<&mut Position, With<Player>>,
-    input: Res<ButtonInput<KeyCode>>,
+    mut players: Query<(&PlayerInput, &mut Position), ActivePlayer>,
     time: Res<Time>,
 ) {
-    let Ok(mut player) = player_query.single_mut() else {
-        return;
-    };
-    let mut direction = Vec2::ZERO;
-
-    if input.pressed(KeyCode::KeyW) {
-        direction.y += 1.;
+    for (input, mut position) in &mut players {
+        position.0 += input.direction * ENTITY_SPEED * time.delta_secs();
+        position.0.x = position.0.x.clamp(ENTITY_SIZE, ARENA_WIDTH - ENTITY_SIZE);
+        position.0.y = position.0.y.clamp(ENTITY_SIZE, ARENA_HEIGHT - ENTITY_SIZE);
     }
-    if input.pressed(KeyCode::KeyA) {
-        direction.x -= 1.;
-    }
-    if input.pressed(KeyCode::KeyS) {
-        direction.y -= 1.;
-    }
-    if input.pressed(KeyCode::KeyD) {
-        direction.x += 1.;
-    }
-
-    player.0 += direction.normalize_or_zero() * ENTITY_SPEED * time.delta_secs();
-    player.0.x = player.0.x.clamp(ENTITY_SIZE, ARENA_WIDTH - ENTITY_SIZE);
-    player.0.y = player.0.y.clamp(ENTITY_SIZE, ARENA_HEIGHT - ENTITY_SIZE);
 }
 
 pub fn enemy_movement(
@@ -158,61 +156,76 @@ pub fn enemy_movement(
     }
 }
 
-/// Advances the clock, respawn protection and (in Hardcore) enemy spawning.
+/// Advances the clocks, spawn protection and (in Hardcore) enemy spawning.
 pub fn tick_session(
     mut commands: Commands,
     mut session: ResMut<Session>,
     time: Res<Time>,
-    player_query: Query<&Position, With<Player>>,
+    mut players: Query<(&Position, &mut PlayerStats, &mut SpawnProtection), ActivePlayer>,
     enemy_query: Query<(), With<Enemy>>,
 ) {
     let dt = time.delta_secs();
-    session.life.time_alive += dt;
     session.elapsed += dt;
-    session.invulnerable_secs = (session.invulnerable_secs - dt).max(0.);
+
+    for (_, mut stats, mut protection) in &mut players {
+        stats.life.time_alive += dt;
+        protection.0 = (protection.0 - dt).max(0.);
+    }
 
     if session.mode == GameMode::Hardcore {
         session.spawn_timer.tick(Duration::from_secs_f32(dt));
         if session.spawn_timer.just_finished() && enemy_query.iter().count() < MAX_ENEMIES {
-            let avoid = player_query.single().map(|p| p.0).unwrap_or(arena_center());
-            spawn_enemy(&mut commands, avoid);
+            let avoid: Vec<Vec2> = players.iter().map(|(position, _, _)| position.0).collect();
+            spawn_enemy(&mut commands, &avoid);
         }
     }
 }
 
 pub fn check_collisions(
-    mut player_query: Query<(&mut Position, &mut PreviousPosition), With<Player>>,
+    mut commands: Commands,
+    mut players: Query<
+        (Entity, &mut Position, &mut PreviousPosition, &mut PlayerStats, &mut SpawnProtection, &SpawnPoint),
+        ActivePlayer,
+    >,
     enemy_query: Query<&Position, (With<Enemy>, Without<Player>)>,
-    mut session: ResMut<Session>,
+    session: Res<Session>,
+    setup: Res<MatchSetup>,
     mut hardcore_best: ResMut<HardcoreBest>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if session.is_invulnerable() {
+    if players.is_empty() {
         return;
     }
-    let Ok((mut player, mut previous)) = player_query.single_mut() else {
-        return;
-    };
+    let mut still_playing = 0;
 
-    let hit = enemy_query
-        .iter()
-        .any(|enemy| check_circle_collision(player.0, enemy.0));
-    if !hit {
-        return;
+    for (entity, mut position, mut previous, mut stats, mut protection, spawn) in &mut players {
+        let hit = !protection.is_active()
+            && enemy_query
+                .iter()
+                .any(|enemy| check_circle_collision(position.0, enemy.0));
+        if !hit {
+            still_playing += 1;
+            continue;
+        }
+
+        if session.mode.respawns() {
+            // Stage modes: record this life and respawn at this player's spawn point.
+            stats.record_death();
+            protection.0 = SPAWN_PROTECTION_SECS;
+            position.0 = spawn.0;
+            previous.0 = spawn.0;
+            still_playing += 1;
+        } else {
+            // Hardcore: this player is out and watches the rest.
+            commands.entity(entity).insert(Eliminated);
+            if setup.is_single_player() {
+                let score = stats.life.total();
+                hardcore_best.0 = Some(hardcore_best.0.map_or(score, |best| best.max(score)));
+            }
+        }
     }
 
-    let life_score = session.life.total();
-    if session.mode.respawns() {
-        // Stage modes: record this life and respawn in the middle.
-        session.best_life = Some(session.best_life.map_or(life_score, |b| b.max(life_score)));
-        session.deaths += 1;
-        session.life = Score::default();
-        session.invulnerable_secs = SPAWN_PROTECTION_SECS;
-        player.0 = arena_center();
-        previous.0 = arena_center();
-    } else {
-        // Hardcore: one life.
-        hardcore_best.0 = Some(hardcore_best.0.map_or(life_score, |b| b.max(life_score)));
+    if still_playing == 0 {
         next_state.set(GameState::GameOver);
     }
 }
