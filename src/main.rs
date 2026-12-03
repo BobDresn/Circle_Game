@@ -1,7 +1,7 @@
 use bevy::{
     dev_tools::fps_overlay::{FpsOverlayConfig, FpsOverlayPlugin},
     prelude::*,
-    window::{PresentMode, PrimaryWindow},
+    window::PresentMode,
 };
 
 pub mod gamestate;
@@ -11,6 +11,7 @@ pub mod utilities;
 pub mod player;
 pub mod enemy;
 pub mod ui;
+pub mod menu;
 
 use crate::gamestate::*;
 use crate::resources::*;
@@ -19,15 +20,18 @@ use crate::utilities::*;
 use crate::player::*;
 use crate::enemy::*;
 use crate::ui::*;
+use crate::menu::*;
 
 const ENTITY_SIZE: f32 = 10.;
 const ENTITY_SPEED: f32 = 500.;
+/// Simulation ticks per second. Fast enough that circles can't skip past each other.
+const SIMULATION_HZ: f64 = 120.;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Game".into(),
+                title: "Circle Game".into(),
                 present_mode: PresentMode::AutoNoVsync,
                 ..default()
             }),
@@ -39,15 +43,40 @@ fn main() {
                 ..default()
             },
         })
-        .insert_resource(EnemySpawnTimer(Timer::from_seconds(3., TimerMode::Repeating)))
+        .insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(Time::<Fixed>::from_hz(SIMULATION_HZ))
+        .insert_resource(Session::new(GameMode::Normal))
+        .init_resource::<HardcoreBest>()
+        .init_resource::<MenuSelection>()
         .init_state::<GameState>()
-        .add_systems(Startup, (setup_window, setup, setup_enemy_pool, enemy_spawn).chain())
-        .add_systems(PreUpdate, handle_input)
-        .add_systems(PreUpdate, (player_movement, enemy_movement, check_collisions).chain().run_if(in_state(GameState::Running)))
-        .add_systems(Update, (draw_player, draw_enemies).chain())
-        .add_systems(Update, enemy_spawn_timer.run_if(in_state(GameState::Running)))
-        .add_systems(OnEnter(GameState::Start), spawn_start_screen)
-        .add_systems(OnEnter(GameState::Paused), spawn_pause_screen)
-        .add_systems(OnEnter(GameState::GameOver), spawn_game_over_screen)
+        .add_message::<StartGame>()
+        .add_message::<MenuActivated>()
+        .add_systems(Startup, setup)
+        // Simulation, on a fixed tick so it behaves the same at any frame rate.
+        .add_systems(
+            FixedUpdate,
+            (store_previous_positions, player_movement, enemy_movement, tick_session, check_collisions)
+                .chain()
+                .run_if(in_state(GameState::Running)),
+        )
+        // Input, menus and drawing, every frame.
+        .add_systems(
+            Update,
+            (
+                handle_pause_input,
+                menu_keyboard_navigation,
+                handle_menu_actions,
+                start_game,
+                highlight_selected_button,
+                update_hud,
+            )
+                .chain(),
+        )
+        .add_systems(Update, (draw_arena_border, draw_player, draw_enemies))
+        .add_systems(OnEnter(GameState::MainMenu), (clear_session, spawn_main_menu, reset_menu_selection))
+        .add_systems(OnEnter(GameState::ModeSelect), (spawn_mode_select, reset_menu_selection))
+        .add_systems(OnEnter(GameState::Paused), (spawn_pause_menu, reset_menu_selection, pause_time))
+        .add_systems(OnExit(GameState::Paused), unpause_time)
+        .add_systems(OnEnter(GameState::GameOver), (spawn_game_over, reset_menu_selection))
         .run();
 }

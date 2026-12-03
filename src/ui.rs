@@ -1,62 +1,78 @@
-use bevy::prelude::*;
+use crate::*;
 
-use crate::gamestate::GameState;
+#[derive(Component)]
+pub struct HudTime;
 
-/// Spawns a full-screen overlay with a title and a hint line.
-/// The overlay is automatically despawned when leaving `state`.
-fn spawn_overlay(commands: &mut Commands, state: GameState, title: &str, hint: &str) {
-    commands
+#[derive(Component)]
+pub struct HudInfo;
+
+/// Time display at the top of the screen, shown while a game is in progress.
+pub fn spawn_hud(commands: &mut Commands) {
+    let root = commands
         .spawn((
-            DespawnOnExit(state),
+            InSession,
+            Pickable::IGNORE,
             Node {
                 width: percent(100),
-                height: percent(100),
+                position_type: PositionType::Absolute,
+                top: px(12),
                 flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                row_gap: px(16),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0., 0., 0., 0.5)),
-            GlobalZIndex(10),
         ))
-        .with_children(|parent| {
-            parent.spawn((
-                Text::new(title),
-                TextFont::from_font_size(64.),
-                TextColor(Color::WHITE),
-            ));
-            parent.spawn((
-                Text::new(hint),
-                TextFont::from_font_size(24.),
-                TextColor(Color::srgb(0.8, 0.8, 0.8)),
-            ));
-        });
+        .id();
+    commands.spawn((
+        ChildOf(root),
+        HudTime,
+        Pickable::IGNORE,
+        Text::new("0.0s"),
+        TextFont::from_font_size(40.),
+        TextColor(Color::WHITE),
+    ));
+    commands.spawn((
+        ChildOf(root),
+        HudInfo,
+        Pickable::IGNORE,
+        Text::new(""),
+        TextFont::from_font_size(16.),
+        TextColor(Color::srgb(0.75, 0.75, 0.8)),
+    ));
 }
 
-pub fn spawn_start_screen(mut commands: Commands) {
-    spawn_overlay(
-        &mut commands,
-        GameState::Start,
-        "Circle Game",
-        "Press Space to start  -  WASD to move  -  Esc / P to pause",
-    );
+pub fn format_time(secs: f32) -> String {
+    format!("{secs:.1}s")
 }
 
-pub fn spawn_pause_screen(mut commands: Commands) {
-    spawn_overlay(
-        &mut commands,
-        GameState::Paused,
-        "Paused",
-        "Press Esc, P or Space to resume",
-    );
+pub fn format_best(best: Option<f32>) -> String {
+    best.map_or_else(|| "-".to_string(), format_time)
 }
 
-pub fn spawn_game_over_screen(mut commands: Commands) {
-    spawn_overlay(
-        &mut commands,
-        GameState::GameOver,
-        "Game Over",
-        "Press Space to play again",
-    );
+pub fn update_hud(
+    session: Res<Session>,
+    enemies: Query<(), With<Enemy>>,
+    mut time_text: Query<&mut Text, (With<HudTime>, Without<HudInfo>)>,
+    mut info_text: Query<&mut Text, (With<HudInfo>, Without<HudTime>)>,
+) {
+    for mut text in &mut time_text {
+        text.0 = format_time(session.life.total());
+    }
+
+    let info = if session.mode == GameMode::Hardcore {
+        format!(
+            "Hardcore  |  Enemies {}  |  Speed {:.2}x",
+            enemies.iter().count(),
+            session.enemy_speed_multiplier()
+        )
+    } else {
+        format!(
+            "{}  |  Best life {}  |  Deaths {}",
+            session.mode.name(),
+            format_best(session.best_life),
+            session.deaths
+        )
+    };
+    for mut text in &mut info_text {
+        text.0 = info.clone();
+    }
 }
