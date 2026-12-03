@@ -56,7 +56,10 @@ pub fn start_game(
     }
     spawn_hud(&mut commands);
 
-    commands.insert_resource(Session::new(mode));
+    // Brief protection so an enemy can't hit the player the moment the game starts.
+    let mut session = Session::new(mode);
+    session.invulnerable_secs = SPAWN_PROTECTION_SECS;
+    commands.insert_resource(session);
     next_state.set(GameState::Running);
 }
 
@@ -204,7 +207,7 @@ pub fn check_collisions(
         session.best_life = Some(session.best_life.map_or(life_score, |b| b.max(life_score)));
         session.deaths += 1;
         session.life = Score::default();
-        session.invulnerable_secs = RESPAWN_INVULNERABILITY_SECS;
+        session.invulnerable_secs = SPAWN_PROTECTION_SECS;
         player.0 = arena_center();
         previous.0 = arena_center();
     } else {

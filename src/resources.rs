@@ -6,8 +6,8 @@ use crate::gamestate::GameMode;
 pub const ARENA_WIDTH: f32 = 1280.;
 pub const ARENA_HEIGHT: f32 = 720.;
 
-/// Seconds of invulnerability after respawning in a stage mode.
-pub const RESPAWN_INVULNERABILITY_SECS: f32 = 2.;
+/// Seconds of invulnerability at the start of a game and after each respawn.
+pub const SPAWN_PROTECTION_SECS: f32 = 2.;
 /// Enemies never spawn closer than this to the player.
 pub const SAFE_SPAWN_DISTANCE: f32 = 250.;
 pub const MAX_ENEMIES: usize = 100;

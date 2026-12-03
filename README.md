@@ -11,7 +11,7 @@ Game modes
 - **Easy / Normal / Hard**: a fixed number of enemies (10 / 15 / 20) at a fixed speed (80% / 100% / 120%). When you die you respawn in the middle with 2 seconds of protection; each life's time is tracked, along with your best life and deaths.
 - **Hardcore**: one life. A new enemy appears every 3 seconds and enemies get 1% faster every second (up to 2x).
 
-Your score is how long you stay alive.
+Every game starts with 2 seconds of protection (your circle blinks). Your score is how long you stay alive.
 
 Controls
 --------
