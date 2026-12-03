@@ -9,8 +9,8 @@ pub struct Enemy;
 #[derive(Component)]
 pub struct Velocity(pub Vec2);
 
-/// Spawns an enemy at a random spot in the arena, away from `avoid`.
-pub fn spawn_enemy(commands: &mut Commands, avoid: Vec2) {
+/// Spawns an enemy at a random spot in the arena, away from every point in `avoid`.
+pub fn spawn_enemy(commands: &mut Commands, avoid: &[Vec2]) {
     let mut rng = rand::rng();
     let mut position = Vec2::ZERO;
     for _ in 0..30 {
@@ -18,7 +18,7 @@ pub fn spawn_enemy(commands: &mut Commands, avoid: Vec2) {
             rng.random_range(ENTITY_SIZE..ARENA_WIDTH - ENTITY_SIZE),
             rng.random_range(ENTITY_SIZE..ARENA_HEIGHT - ENTITY_SIZE),
         );
-        if position.distance(avoid) >= SAFE_SPAWN_DISTANCE {
+        if avoid.iter().all(|point| position.distance(*point) >= SAFE_SPAWN_DISTANCE) {
             break;
         }
     }
