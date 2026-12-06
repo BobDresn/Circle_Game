@@ -1,0 +1,89 @@
+# Copy to <your-game-repo>/.github/workflows/pages.yml
+# Builds a Rust/Bevy game to WebAssembly and publishes it to
+# https://<user>.github.io/<repo>/  so the portfolio can embed it.
+#
+# Then in the game repo: Settings → Pages → Source: "GitHub Actions".
+name: Deploy WebAssembly build to GitHub Pages
+
+on:
+  push:
+    branches: ["master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+env:
+  # The .wasm file cargo produces is named after the [package] name in Cargo.toml.
+  CRATE_NAME: Game
+  # No RUSTFLAGS needed: getrandom 0.4 uses the browser backend via the `wasm_js`
+  # feature, which Cargo.toml enables for wasm32 targets.
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust + wasm target
+        run: |
+          rustup update stable
+          rustup target add wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install wasm-bindgen-cli (same version as Cargo.lock)
+        run: |
+          V=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name=="wasm-bindgen") | .version' | head -n1)
+          echo "wasm-bindgen $V"
+          cargo install wasm-bindgen-cli --version "$V" --locked
+
+      - name: Build
+        # wasm-release = size-optimized profile defined in Cargo.toml
+        run: cargo build --profile wasm-release --target wasm32-unknown-unknown
+
+      - name: Generate JS bindings + page
+        run: |
+          mkdir -p dist
+          wasm-bindgen --target web --no-typescript --out-name game --out-dir dist \
+            "target/wasm32-unknown-unknown/wasm-release/${CRATE_NAME}.wasm"
+          [ -d assets ] && cp -r assets dist/assets || true
+          cat > dist/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Circle Game</title>
+            <style>
+              html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+              canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
+            </style>
+          </head>
+          <body>
+            <script type="module">
+              import init from './game.js';
+              init().catch(e => {
+                // Bevy uses an exception to hand control to the browser's event loop; ignore it.
+                if (!String(e).includes('Using exceptions for control flow')) throw e;
+              });
+            </script>
+          </body>
+          </html>
+          EOF
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

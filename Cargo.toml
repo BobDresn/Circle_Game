@@ -4,7 +4,14 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["bevy_dev_tools", "render_dev_tools"] }
+# Only the 2D + UI parts of Bevy (the default set also pulls in 3D/PBR and audio,
+# which this game doesn't use). Keeps both native and web builds smaller.
+bevy = { version = "0.20.1", default-features = false, features = [
+    "2d",
+    "ui",
+    "bevy_dev_tools",
+    "render_dev_tools",  # needed by the FPS overlay
+] }
 rand = "0.10.4"
 
 #Enables optimization in debug mode
@@ -14,3 +21,17 @@ opt-level = 1
 #Enable high optimizations for dependencies
 [profile.dev.package."*"]
 opt-level = 3
+
+# Web (WebAssembly) build only: rand -> getrandom needs the browser's crypto API.
+# getrandom 0.4 picks the JS backend from this feature alone (no RUSTFLAGS needed).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+# Size-optimized profile for the web build (cargo build --profile wasm-release).
+# A separate profile so native `cargo build --release` keeps full-speed opt-level 3.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"       # optimize for size: much smaller download, still fast enough
+lto = "thin"          # cross-crate dead-code removal
+codegen-units = 1     # better optimization, slower compile
+strip = true          # drop symbol names: halves the .wasm (wasm-bindgen warns about this; harmless here)

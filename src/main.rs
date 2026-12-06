@@ -1,5 +1,8 @@
 use bevy::{
-    dev_tools::fps_overlay::{FpsOverlayConfig, FpsOverlayPlugin},
+    dev_tools::{
+        fps_overlay::{FpsOverlayConfig, FpsOverlayPlugin},
+        render_debug::RenderDebugOverlayPlugin,
+    },
     prelude::*,
     window::PresentMode,
 };
@@ -33,10 +36,17 @@ fn main() {
             primary_window: Some(Window {
                 title: "Circle Game".into(),
                 present_mode: PresentMode::AutoNoVsync,
+                // Web only: make the canvas fill its parent (the portfolio's iframe).
+                // Ignored by native builds.
+                fit_canvas_to_parent: true,
                 ..default()
             }),
             ..default()
-        }))
+        })
+        // render_dev_tools (needed for the FPS overlay) also adds this debug overlay,
+        // which requires 3D rendering parts this 2D-only build leaves out and
+        // crashes at startup. The game doesn't use it.
+        .disable::<RenderDebugOverlayPlugin>())
         .add_plugins(FpsOverlayPlugin {
             config: FpsOverlayConfig {
                 text_config: TextFont::from_font_size(16.),
